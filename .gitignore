@@ -1,0 +1,15 @@
+# Build outputs
+obj/
+installer/obj/
+bin/
+*.exe
+*.pdb
+*.cache
+
+# Local runtime backups
+backups/
+
+# Visual Studio / IDE
+.vs/
+*.user
+*.suo
