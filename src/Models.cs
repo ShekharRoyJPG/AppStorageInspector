@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 
@@ -338,5 +339,118 @@ namespace AppStorageInspector
         {
             get { return SafetyLevel == "Safe" ? "#10B981" : "#F59E0B"; }
         }
+    }
+
+    public class FileChangeItem
+    {
+        public string ChangeType { get; set; } // "Added", "Deleted", or "Modified"
+        public string Drive { get; set; }
+        public string Name { get; set; }
+        public string Directory { get; set; }
+        public string FullPath { get; set; }
+        public long SizeBytes { get; set; }
+        public long PreviousSizeBytes { get; set; }
+        public DateTime DetectedAt { get; set; }
+        public DateTime FileLastModified { get; set; }
+
+        public string SizeFormatted
+        {
+            get
+            {
+                if (ChangeType == "Modified")
+                {
+                    long delta = SizeBytes - PreviousSizeBytes;
+                    string sign = delta >= 0 ? "+" : "-";
+                    return string.Format("{0} ({1}{2})",
+                        SizeFormatter.FormatBytes(SizeBytes),
+                        sign,
+                        SizeFormatter.FormatBytes(Math.Abs(delta)));
+                }
+                return SizeFormatter.FormatBytes(SizeBytes);
+            }
+        }
+
+        public string DetectedAtFormatted
+        {
+            get { return DetectedAt == DateTime.MinValue ? "—" : DetectedAt.ToString("yyyy-MM-dd HH:mm:ss"); }
+        }
+
+        public string FileModifiedFormatted
+        {
+            get { return FileLastModified == DateTime.MinValue ? "—" : FileLastModified.ToString("yyyy-MM-dd HH:mm"); }
+        }
+
+        public string BadgeText
+        {
+            get
+            {
+                if (ChangeType == "Added") return "ADDED";
+                if (ChangeType == "Modified") return "MODIFIED";
+                return "DELETED";
+            }
+        }
+
+        public string BadgeColor
+        {
+            get
+            {
+                if (ChangeType == "Added") return "#34D399";
+                if (ChangeType == "Modified") return "#FBBF24";
+                return "#F87171";
+            }
+        }
+
+        public string BadgeBackground
+        {
+            get
+            {
+                if (ChangeType == "Added") return "#064E3B";
+                if (ChangeType == "Modified") return "#451A03";
+                return "#450A0A";
+            }
+        }
+    }
+
+    public class ChangeHistorySession
+    {
+        public DateTime ScanTime { get; set; }
+        public DateTime PreviousScanTime { get; set; }
+        public int AddedCount { get; set; }
+        public int DeletedCount { get; set; }
+        public int ModifiedCount { get; set; }
+        public long AddedBytes { get; set; }
+        public long DeletedBytes { get; set; }
+        public List<FileChangeItem> Items { get; set; }
+
+        public string DisplayLabel
+        {
+            get
+            {
+                return string.Format("{0:yyyy-MM-dd HH:mm:ss}   (+{1:N0} / -{2:N0} / ~{3:N0})",
+                    ScanTime, AddedCount, DeletedCount, ModifiedCount);
+            }
+        }
+    }
+
+    public class SnapshotMetadata
+    {
+        public bool Exists { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public int FileCount { get; set; }
+    }
+
+    public class StorageDiffResult
+    {
+        public bool BaselineCreated { get; set; }
+        public DateTime PreviousScanTime { get; set; }
+        public DateTime CurrentScanTime { get; set; }
+        public int PreviousFileCount { get; set; }
+        public int CurrentFileCount { get; set; }
+        public int AddedCount { get; set; }
+        public int DeletedCount { get; set; }
+        public int ModifiedCount { get; set; }
+        public long AddedBytes { get; set; }
+        public long DeletedBytes { get; set; }
+        public List<FileChangeItem> Changes { get; set; }
     }
 }

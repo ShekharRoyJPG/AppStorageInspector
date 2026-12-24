@@ -26,6 +26,9 @@ namespace AppStorageInspector
         private ObservableCollection<JunkItem> _junkItems = new ObservableCollection<JunkItem>();
         private ObservableCollection<RegistryLeftoverItem> _regItems = new ObservableCollection<RegistryLeftoverItem>();
         private List<LargeFileItem> _largeFiles = new List<LargeFileItem>();
+        private List<FileChangeItem> _fileChanges = new List<FileChangeItem>();
+        private List<ChangeHistorySession> _changeHistory = new List<ChangeHistorySession>();
+        private bool _suppressHistorySelection = false;
         private CancellationTokenSource _cts;
         private bool _isBusy = false;
 
@@ -39,6 +42,9 @@ namespace AppStorageInspector
             }
             this.SourceInitialized += OnWindowSourceInitialized;
             RefreshDrives();
+            UpdateBaselineInfo();
+            UpdateIgnoredCountUI();
+            LoadChangeHistoryUI(true);
             this.Loaded += MainWindow_Loaded;
         }
 
@@ -103,6 +109,7 @@ namespace AppStorageInspector
             else if (idx == 1) { TxtPageTitle.Text = "Junk & Safe Cleanup"; NavJunk.IsChecked = true; }
             else if (idx == 2) { TxtPageTitle.Text = "Drives & Large Files"; NavDrives.IsChecked = true; }
             else if (idx == 3) { TxtPageTitle.Text = "Registry Leftovers & Backup"; NavRegistry.IsChecked = true; }
+            else if (idx == 4) { TxtPageTitle.Text = "Storage Changes (Added & Deleted)"; NavChanges.IsChecked = true; }
         }
 
         private void KpiApps_Click(object sender, MouseButtonEventArgs e)
@@ -150,6 +157,18 @@ namespace AppStorageInspector
                 CmbLargeDrive.SelectedItem = prev;
             else if (CmbLargeDrive.Items.Count > 0)
                 CmbLargeDrive.SelectedIndex = 0;
+
+            string prevChangeDrive = CmbChangeDrive.SelectedItem as string;
+            CmbChangeDrive.Items.Clear();
+            CmbChangeDrive.Items.Add("All Drives");
+            foreach (DriveSummary d in drives)
+            {
+                CmbChangeDrive.Items.Add(d.Name);
+            }
+            if (!string.IsNullOrEmpty(prevChangeDrive) && CmbChangeDrive.Items.Contains(prevChangeDrive))
+                CmbChangeDrive.SelectedItem = prevChangeDrive;
+            else
+                CmbChangeDrive.SelectedIndex = 0;
         }
 
         private void UpdateKpiCards()
@@ -186,6 +205,11 @@ namespace AppStorageInspector
             BtnScanRegistry.IsEnabled = !busy;
             BtnBackupRegOnly.IsEnabled = !busy;
             BtnCleanRegistry.IsEnabled = !busy;
+            BtnScanChanges.IsEnabled = !busy;
+            BtnSaveBaseline.IsEnabled = !busy;
+            BtnExportChangesCsv.IsEnabled = !busy;
+            BtnClearChangeHistory.IsEnabled = !busy;
+            BtnClearIgnoredFolders.IsEnabled = !busy;
             BtnCancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             ProgBusy.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
             if (!string.IsNullOrEmpty(statusText)) TxtStatus.Text = statusText;
@@ -426,29 +450,41 @@ namespace AppStorageInspector
             if (r != MessageBoxResult.Yes) return;
 
             SetBusy(true, "Deleting " + loc.Path + "...");
-            CleanResult res = await Task.Run(() => CleanerService.DeleteTarget(loc.Path, false, false));
-
-            long newSize;
-            int fc;
-            int dc;
-            ScannerService.MeasureDirectory(loc.Path, CancellationToken.None, out newSize, out fc, out dc);
-            if (newSize == 0 && !System.IO.Directory.Exists(loc.Path))
+            try
             {
-                app.Locations.Remove(loc);
-            }
-            else
-            {
-                loc.SizeBytes = newSize;
-                loc.FileCount = fc;
-                loc.SubfolderCount = dc;
-            }
+                CleanResult res = await Task.Run(() => CleanerService.DeleteTarget(loc.Path, false, false));
 
-            app.RecalculateTotal();
-            TxtSelectedAppSize.Text = app.TotalFormatted;
-            RefreshDrives();
-            ApplyAppFilter();
-            UpdateKpiCards();
-            SetBusy(false, res.Message);
+                long newSize = 0;
+                int fc = 0;
+                int dc = 0;
+                await Task.Run(() => ScannerService.MeasureDirectory(loc.Path, CancellationToken.None, out newSize, out fc, out dc));
+
+                if (newSize == 0 && !System.IO.Directory.Exists(loc.Path))
+                {
+                    app.Locations.Remove(loc);
+                }
+                else
+                {
+                    loc.SizeBytes = newSize;
+                    loc.FileCount = fc;
+                    loc.SubfolderCount = dc;
+                }
+
+                app.RecalculateTotal();
+                TxtSelectedAppSize.Text = app.TotalFormatted;
+                RefreshDrives();
+                ApplyAppFilter();
+                UpdateKpiCards();
+                TxtStatus.Text = res.Message;
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Delete error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
         }
 
         private static bool IsActiveBrowserProfileOrExtensionsPath(string path)
@@ -504,29 +540,40 @@ namespace AppStorageInspector
             if (r != MessageBoxResult.Yes) return;
 
             SetBusy(true, "Deleting " + sub.Name + "...");
-            CleanResult res = await Task.Run(() => CleanerService.DeleteTarget(sub.Path, false, false));
-
-            if (loc != null)
+            try
             {
-                long newSize;
-                int fc;
-                int dc;
-                ScannerService.MeasureDirectory(loc.Path, CancellationToken.None, out newSize, out fc, out dc);
-                loc.SizeBytes = newSize;
-                loc.FileCount = fc;
-                loc.SubfolderCount = dc;
-                List<SubfolderItem> children = await Task.Run(() => ScannerService.GetTopChildren(loc.Path, 40));
-                LstSubfolders.ItemsSource = children;
-            }
-            if (app != null)
-            {
-                app.RecalculateTotal();
-                TxtSelectedAppSize.Text = app.TotalFormatted;
-            }
+                CleanResult res = await Task.Run(() => CleanerService.DeleteTarget(sub.Path, false, false));
 
-            RefreshDrives();
-            UpdateKpiCards();
-            SetBusy(false, res.Message);
+                if (loc != null)
+                {
+                    long newSize = 0;
+                    int fc = 0;
+                    int dc = 0;
+                    await Task.Run(() => ScannerService.MeasureDirectory(loc.Path, CancellationToken.None, out newSize, out fc, out dc));
+                    loc.SizeBytes = newSize;
+                    loc.FileCount = fc;
+                    loc.SubfolderCount = dc;
+                    List<SubfolderItem> children = await Task.Run(() => ScannerService.GetTopChildren(loc.Path, 40));
+                    LstSubfolders.ItemsSource = children;
+                }
+                if (app != null)
+                {
+                    app.RecalculateTotal();
+                    TxtSelectedAppSize.Text = app.TotalFormatted;
+                }
+
+                RefreshDrives();
+                UpdateKpiCards();
+                TxtStatus.Text = res.Message;
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Delete error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
         }
 
         private async void BtnScanJunk_Click(object sender, RoutedEventArgs e)
@@ -536,14 +583,25 @@ namespace AppStorageInspector
             SetBusy(true, "Scanning temp, browser, GPU, and updater caches...");
 
             var progress = new Progress<string>(msg => { TxtStatus.Text = msg; });
-            List<JunkItem> junk = await Task.Run(() => ScannerService.ScanJunkItems(progress, _cts.Token));
-            _junkItems = new ObservableCollection<JunkItem>(junk);
-            LstJunk.ItemsSource = _junkItems;
-            UpdateJunkSelectedTotal();
-            UpdateKpiCards();
+            try
+            {
+                List<JunkItem> junk = await Task.Run(() => ScannerService.ScanJunkItems(progress, _cts.Token));
+                _junkItems = new ObservableCollection<JunkItem>(junk);
+                LstJunk.ItemsSource = _junkItems;
+                UpdateJunkSelectedTotal();
+                UpdateKpiCards();
 
-            long total = _junkItems.Sum(j => j.SizeBytes);
-            SetBusy(false, string.Format("Found {0} cleanup items totaling {1}.", _junkItems.Count, SizeFormatter.FormatBytes(total)));
+                long total = _junkItems.Sum(j => j.SizeBytes);
+                TxtStatus.Text = string.Format("Found {0} cleanup items totaling {1}.", _junkItems.Count, SizeFormatter.FormatBytes(total));
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Junk scan error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
         }
 
         private void JunkCheckbox_Click(object sender, RoutedEventArgs e)
@@ -646,13 +704,24 @@ namespace AppStorageInspector
             SetBusy(true, "Scanning " + drive + " for large files...");
             var progress = new Progress<string>(msg => { TxtStatus.Text = msg; });
 
-            _largeFiles = await Task.Run(() => ScannerService.ScanLargeFiles(drive, minBytes, progress, _cts.Token));
-            LstLargeFiles.ItemsSource = _largeFiles;
+            try
+            {
+                _largeFiles = await Task.Run(() => ScannerService.ScanLargeFiles(drive, minBytes, progress, _cts.Token));
+                LstLargeFiles.ItemsSource = _largeFiles;
 
-            long sum = _largeFiles.Sum(f => f.SizeBytes);
-            TxtLargeFileSummary.Text = string.Format("Top {0} files >= {1} MB  ({2})",
-                _largeFiles.Count, minMb, SizeFormatter.FormatBytes(sum));
-            SetBusy(false, "Large file scan complete on " + drive);
+                long sum = _largeFiles.Sum(f => f.SizeBytes);
+                TxtLargeFileSummary.Text = string.Format("Top {0} files >= {1} MB  ({2})",
+                    _largeFiles.Count, minMb, SizeFormatter.FormatBytes(sum));
+                TxtStatus.Text = "Large file scan complete on " + drive;
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Large file scan error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
         }
 
         private async void BtnDeleteLargeFile_Click(object sender, RoutedEventArgs e)
@@ -696,14 +765,25 @@ namespace AppStorageInspector
             SetBusy(true, "Scanning Windows Registry for broken Uninstall, Startup, and leftover keys...");
 
             var progress = new Progress<string>(msg => { TxtStatus.Text = msg; });
-            List<RegistryLeftoverItem> found = await Task.Run(() => RegistryService.ScanLeftovers(progress, _cts.Token));
-            _regItems = new ObservableCollection<RegistryLeftoverItem>(found);
-            LstRegistry.ItemsSource = _regItems;
-            TxtRegEmptyHint.Visibility = _regItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            UpdateRegSelectedCount();
-            UpdateKpiCards();
+            try
+            {
+                List<RegistryLeftoverItem> found = await Task.Run(() => RegistryService.ScanLeftovers(progress, _cts.Token));
+                _regItems = new ObservableCollection<RegistryLeftoverItem>(found);
+                LstRegistry.ItemsSource = _regItems;
+                TxtRegEmptyHint.Visibility = _regItems.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                UpdateRegSelectedCount();
+                UpdateKpiCards();
 
-            SetBusy(false, string.Format("Registry scan complete: {0} leftover/broken items found.", _regItems.Count));
+                TxtStatus.Text = string.Format("Registry scan complete: {0} leftover/broken items found.", _regItems.Count);
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Registry scan error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
         }
 
         private void RegCheckbox_Click(object sender, RoutedEventArgs e)
@@ -812,6 +892,385 @@ namespace AppStorageInspector
             SetBusy(false, summary);
             MessageBox.Show(summary + "\n\nYou can double-click the backup .reg file anytime to restore.",
                 "Registry Cleanup Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        private void UpdateBaselineInfo()
+        {
+            SnapshotMetadata meta = StorageSnapshotService.GetBaselineMetadata();
+            if (meta.Exists)
+            {
+                TxtBaselineInfo.Text = string.Format("Baseline: {0:yyyy-MM-dd HH:mm}  ({1:N0} files indexed)",
+                    meta.CreatedAt, meta.FileCount);
+            }
+            else
+            {
+                TxtBaselineInfo.Text = "No baseline saved yet. Click 'Scan Changes' to create your first snapshot across all drives.";
+            }
+        }
+
+        private void LoadChangeHistoryUI(bool selectLatest)
+        {
+            _changeHistory = StorageSnapshotService.LoadHistory();
+            _suppressHistorySelection = true;
+            CmbChangeSession.Items.Clear();
+
+            if (_changeHistory.Count == 0)
+            {
+                CmbChangeSession.Items.Add("No recorded change history yet");
+                CmbChangeSession.SelectedIndex = 0;
+                TxtHistoryCountInfo.Text = "0 scans recorded";
+                _suppressHistorySelection = false;
+                return;
+            }
+
+            int totalItems = _changeHistory.Sum(s => s.Items != null ? s.Items.Count : 0);
+            CmbChangeSession.Items.Add(string.Format("All Recorded History ({0} scans, {1:N0} changes)", _changeHistory.Count, totalItems));
+            foreach (ChangeHistorySession s in _changeHistory)
+            {
+                CmbChangeSession.Items.Add(s.DisplayLabel);
+            }
+
+            TxtHistoryCountInfo.Text = string.Format("{0} scan{1} in history", _changeHistory.Count, _changeHistory.Count == 1 ? "" : "s");
+            CmbChangeSession.SelectedIndex = selectLatest ? 1 : 0;
+            _suppressHistorySelection = false;
+
+            ShowSelectedHistorySession();
+        }
+
+        private void UpdateIgnoredCountUI()
+        {
+            List<string> ignored = StorageSnapshotService.LoadIgnoredFolders();
+            BtnClearIgnoredFolders.Content = string.Format("Ignored ({0})", ignored.Count);
+        }
+
+        private void ShowSelectedHistorySession()
+        {
+            if (_changeHistory == null || _changeHistory.Count == 0)
+            {
+                _fileChanges = new List<FileChangeItem>();
+                TxtAddedSummary.Text = "+0 Added (0 B)";
+                TxtDeletedSummary.Text = "-0 Deleted (0 B)";
+                TxtModifiedSummary.Text = "~0 Modified";
+                NavBadgeChanges.Text = "0";
+                ApplyChangesFilter();
+                return;
+            }
+
+            int idx = CmbChangeSession.SelectedIndex;
+            if (idx <= 0)
+            {
+                var all = new List<FileChangeItem>();
+                int addCnt = 0, delCnt = 0, modCnt = 0;
+                long addBytes = 0, delBytes = 0;
+                foreach (ChangeHistorySession s in _changeHistory)
+                {
+                    addCnt += s.AddedCount;
+                    delCnt += s.DeletedCount;
+                    modCnt += s.ModifiedCount;
+                    addBytes += s.AddedBytes;
+                    delBytes += s.DeletedBytes;
+                    if (s.Items != null) all.AddRange(s.Items);
+                }
+                _fileChanges = all;
+                TxtAddedSummary.Text = string.Format("+{0:N0} Added ({1})", addCnt, SizeFormatter.FormatBytes(addBytes));
+                TxtDeletedSummary.Text = string.Format("-{0:N0} Deleted ({1})", delCnt, SizeFormatter.FormatBytes(delBytes));
+                TxtModifiedSummary.Text = string.Format("~{0:N0} Modified", modCnt);
+                NavBadgeChanges.Text = (addCnt + delCnt + modCnt).ToString();
+            }
+            else if (idx - 1 < _changeHistory.Count)
+            {
+                ChangeHistorySession s = _changeHistory[idx - 1];
+                _fileChanges = s.Items ?? new List<FileChangeItem>();
+                TxtAddedSummary.Text = string.Format("+{0:N0} Added ({1})", s.AddedCount, SizeFormatter.FormatBytes(s.AddedBytes));
+                TxtDeletedSummary.Text = string.Format("-{0:N0} Deleted ({1})", s.DeletedCount, SizeFormatter.FormatBytes(s.DeletedBytes));
+                TxtModifiedSummary.Text = string.Format("~{0:N0} Modified", s.ModifiedCount);
+                NavBadgeChanges.Text = (s.AddedCount + s.DeletedCount + s.ModifiedCount).ToString();
+            }
+
+            ApplyChangesFilter();
+        }
+
+        private void CmbChangeSession_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded || _suppressHistorySelection) return;
+            ShowSelectedHistorySession();
+        }
+
+        private async void BtnScanChanges_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy) return;
+            _cts = new CancellationTokenSource();
+            bool advanceBaseline = ChkAutoAdvanceBaseline.IsChecked == true;
+            SetBusy(true, "Scanning all drives and comparing with previous snapshot...");
+            var progress = new Progress<string>(msg => { TxtStatus.Text = msg; });
+
+            try
+            {
+                StorageDiffResult res = await Task.Run(() => StorageSnapshotService.ScanAndCompare(advanceBaseline, progress, _cts.Token));
+
+                if (_cts.IsCancellationRequested)
+                {
+                    TxtStatus.Text = "Storage change scan cancelled.";
+                    return;
+                }
+
+                if (res.BaselineCreated)
+                {
+                    _fileChanges = new List<FileChangeItem>();
+                    LstFileChanges.ItemsSource = null;
+                    TxtAddedSummary.Text = "+0 Added (0 B)";
+                    TxtDeletedSummary.Text = "-0 Deleted (0 B)";
+                    TxtModifiedSummary.Text = "~0 Modified";
+                    NavBadgeChanges.Text = "0";
+                    UpdateBaselineInfo();
+                    TxtChangesEmptyHint.Text = string.Format(
+                        "Initial baseline saved ({0:N0} files across all drives).\nClick 'Scan Changes' again later to see added, deleted, or modified files.",
+                        res.CurrentFileCount);
+                    TxtChangesEmptyHint.Visibility = Visibility.Visible;
+                    TxtStatus.Text = string.Format("Initial baseline saved ({0:N0} files indexed).", res.CurrentFileCount);
+                    return;
+                }
+
+                UpdateBaselineInfo();
+                if (res.AddedCount > 0 || res.DeletedCount > 0 || res.ModifiedCount > 0)
+                {
+                    LoadChangeHistoryUI(true);
+                }
+                else
+                {
+                    _fileChanges = new List<FileChangeItem>();
+                    TxtAddedSummary.Text = "+0 Added (0 B)";
+                    TxtDeletedSummary.Text = "-0 Deleted (0 B)";
+                    TxtModifiedSummary.Text = "~0 Modified";
+                    NavBadgeChanges.Text = "0";
+                    ApplyChangesFilter();
+                }
+
+                TxtBaselineInfo.Text = string.Format(
+                    "Compared {0:yyyy-MM-dd HH:mm} -> {1:yyyy-MM-dd HH:mm} ({2:N0} -> {3:N0} files)",
+                    res.PreviousScanTime, res.CurrentScanTime, res.PreviousFileCount, res.CurrentFileCount);
+
+                TxtStatus.Text = string.Format(
+                    "Storage changes scan complete: {0:N0} added ({1}), {2:N0} deleted ({3}), {4:N0} modified.",
+                    res.AddedCount, SizeFormatter.FormatBytes(res.AddedBytes),
+                    res.DeletedCount, SizeFormatter.FormatBytes(res.DeletedBytes),
+                    res.ModifiedCount);
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Storage change scan error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+        }
+
+        private void BtnExportChangesCsv_Click(object sender, RoutedEventArgs e)
+        {
+            if (_fileChanges == null || _fileChanges.Count == 0)
+            {
+                MessageBox.Show("No file changes are currently loaded to export.", "Nothing to Export", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "CSV files (*.csv)|*.csv",
+                FileName = string.Format("storage_changes_{0:yyyyMMdd_HHmmss}.csv", DateTime.Now)
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                try
+                {
+                    StorageSnapshotService.ExportCsv(_fileChanges, dlg.FileName);
+                    TxtStatus.Text = "Exported change history to " + dlg.FileName;
+                    MessageBox.Show("Exported " + _fileChanges.Count + " change record(s) to:\n" + dlg.FileName,
+                        "Export Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Export failed:\n" + ex.Message, "Export Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+
+        private void BtnClearChangeHistory_Click(object sender, RoutedEventArgs e)
+        {
+            if (_changeHistory == null || _changeHistory.Count == 0)
+            {
+                MessageBox.Show("Change history is already empty.", "History", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            MessageBoxResult r = MessageBox.Show(
+                "Clear all recorded storage change history?\n\nYour current baseline snapshot will be kept.",
+                "Clear Change History",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (r != MessageBoxResult.Yes) return;
+
+            StorageSnapshotService.ClearHistory();
+            LoadChangeHistoryUI(false);
+            TxtStatus.Text = "Storage change history cleared.";
+        }
+
+        private async void BtnSaveBaseline_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isBusy) return;
+            _cts = new CancellationTokenSource();
+            SetBusy(true, "Indexing all drives to save new baseline snapshot...");
+            var progress = new Progress<string>(msg => { TxtStatus.Text = msg; });
+
+            try
+            {
+                SnapshotMetadata meta = await Task.Run(() => StorageSnapshotService.SaveNewBaseline(progress, _cts.Token));
+                if (_cts.IsCancellationRequested)
+                {
+                    TxtStatus.Text = "Baseline update cancelled.";
+                    return;
+                }
+
+                _fileChanges = new List<FileChangeItem>();
+                LstFileChanges.ItemsSource = null;
+                TxtAddedSummary.Text = "+0 Added (0 B)";
+                TxtDeletedSummary.Text = "-0 Deleted (0 B)";
+                NavBadgeChanges.Text = "0";
+                UpdateBaselineInfo();
+                TxtChangesEmptyHint.Text = string.Format(
+                    "New baseline saved ({0:N0} files at {1:yyyy-MM-dd HH:mm}).\nClick 'Scan Changes' later to see added or deleted files.",
+                    meta.FileCount, meta.CreatedAt);
+                TxtChangesEmptyHint.Visibility = Visibility.Visible;
+                TxtStatus.Text = string.Format("New baseline saved ({0:N0} files indexed).", meta.FileCount);
+            }
+            catch (Exception ex)
+            {
+                TxtStatus.Text = "Baseline save error: " + ex.Message;
+            }
+            finally
+            {
+                SetBusy(false, null);
+            }
+        }
+
+        private void TxtChangeSearch_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            TxtChangeSearchPlaceholder.Visibility = string.IsNullOrEmpty(TxtChangeSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
+            ApplyChangesFilter();
+        }
+
+        private void CmbChangeFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (IsLoaded) ApplyChangesFilter();
+        }
+
+        private void ApplyChangesFilter()
+        {
+            if (_fileChanges == null) return;
+            List<string> ignored = StorageSnapshotService.LoadIgnoredFolders();
+            IEnumerable<FileChangeItem> filtered = _fileChanges.Where(c => !StorageSnapshotService.IsUserIgnoredPath(c.FullPath, ignored));
+
+            int mode = CmbChangeFilter.SelectedIndex;
+            if (mode == 1) filtered = filtered.Where(c => c.ChangeType == "Added");
+            else if (mode == 2) filtered = filtered.Where(c => c.ChangeType == "Deleted");
+            else if (mode == 3) filtered = filtered.Where(c => c.ChangeType == "Modified");
+
+            string drive = CmbChangeDrive.SelectedItem as string;
+            if (!string.IsNullOrEmpty(drive) && drive != "All Drives")
+            {
+                filtered = filtered.Where(c => string.Equals(c.Drive, drive, StringComparison.OrdinalIgnoreCase));
+            }
+
+            string q = (TxtChangeSearch.Text ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(q))
+            {
+                filtered = filtered.Where(c =>
+                    (c.Name != null && c.Name.ToLowerInvariant().Contains(q)) ||
+                    (c.FullPath != null && c.FullPath.ToLowerInvariant().Contains(q)));
+            }
+
+            List<FileChangeItem> shown = filtered.Take(2000).ToList();
+            LstFileChanges.ItemsSource = shown;
+            if (shown.Count == 0)
+            {
+                TxtChangesEmptyHint.Text = _fileChanges.Count == 0
+                    ? "No added or deleted files detected since the previous scan."
+                    : "No matching file changes for the current filter.";
+                TxtChangesEmptyHint.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TxtChangesEmptyHint.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void BtnIgnoreChangeFolder_Click(object sender, RoutedEventArgs e)
+        {
+            Button btn = sender as Button;
+            FileChangeItem item = btn != null ? btn.Tag as FileChangeItem : null;
+            if (item == null || string.IsNullOrWhiteSpace(item.Directory)) return;
+
+            MessageBoxResult r = MessageBox.Show(
+                string.Format("Ignore all future changes inside this folder?\n\n{0}", item.Directory),
+                "Ignore Folder",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (r != MessageBoxResult.Yes) return;
+
+            StorageSnapshotService.AddIgnoredFolder(item.Directory);
+            UpdateIgnoredCountUI();
+            ApplyChangesFilter();
+            TxtStatus.Text = "Ignored folder: " + item.Directory;
+        }
+
+        private void BtnClearIgnoredFolders_Click(object sender, RoutedEventArgs e)
+        {
+            List<string> ignored = StorageSnapshotService.LoadIgnoredFolders();
+            if (ignored.Count == 0)
+            {
+                MessageBox.Show("No custom ignored folders are saved.", "Ignored Folders", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string preview = string.Join("\n", ignored.Take(10));
+            if (ignored.Count > 10) preview += "\n...and " + (ignored.Count - 10) + " more";
+
+            MessageBoxResult r = MessageBox.Show(
+                string.Format("Clear all {0} custom ignored folder(s)?\n\n{1}", ignored.Count, preview),
+                "Clear Ignored Folders",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (r != MessageBoxResult.Yes) return;
+
+            StorageSnapshotService.ClearIgnoredFolders();
+            UpdateIgnoredCountUI();
+            ApplyChangesFilter();
+            TxtStatus.Text = "Cleared custom ignored folders.";
+        }
+
+        private void BtnOpenChangeFolder_Click(object sender, RoutedEventArgs e)
+        {
+            Button btn = sender as Button;
+            FileChangeItem item = btn != null ? btn.Tag as FileChangeItem : null;
+            if (item == null) return;
+
+            if (System.IO.File.Exists(item.FullPath))
+            {
+                CleanerService.OpenInExplorer(item.FullPath);
+            }
+            else if (!string.IsNullOrWhiteSpace(item.Directory) && System.IO.Directory.Exists(item.Directory))
+            {
+                CleanerService.OpenInExplorer(item.Directory);
+            }
+            else
+            {
+                MessageBox.Show("Neither the file nor its parent folder exists on disk anymore:\n" + item.FullPath,
+                    "Folder Not Found", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
         }
     }
 }

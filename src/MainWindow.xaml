@@ -117,6 +117,21 @@
                             </Border>
                         </Grid>
                     </RadioButton>
+
+                    <RadioButton x:Name="NavChanges" Style="{StaticResource NavPill}" Checked="Nav_Checked" Tag="4">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Data="M12,8 V12 L15,15 M3,12 A9,9 0 1,0 6,5.3 L3,8 M3,3 V8 H8" Stroke="#A78BFA" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" Margin="0,0,10,0"/>
+                            <TextBlock Grid.Column="1" Text="Storage Changes" FontSize="13" FontWeight="Medium" VerticalAlignment="Center"/>
+                            <Border Grid.Column="2" Background="#2E1065" CornerRadius="10" Padding="7,1" VerticalAlignment="Center">
+                                <TextBlock x:Name="NavBadgeChanges" Text="0" FontSize="11" FontWeight="SemiBold" Foreground="#C4B5FD"/>
+                            </Border>
+                        </Grid>
+                    </RadioButton>
                 </StackPanel>
 
                 <!-- Bottom Sidebar Drive Summary & Credit -->
@@ -812,6 +827,159 @@
                                                 </Border>
 
                                                 <Button Grid.Column="5" Content="Copy Key" Style="{StaticResource DarkButton}" Padding="9,3.5" FontSize="11.5" Margin="8,0,0,0" Tag="{Binding RegistryPath}" Click="BtnCopyPath_Click"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- PAGE 4: STORAGE CHANGES (ADDED / DELETED SINCE PREVIOUS SCAN) -->
+                <TabItem Header="Changes">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Action & Filter Toolbar -->
+                        <Border Grid.Row="0" Background="{StaticResource BgSurface}" CornerRadius="9" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnScanChanges" Content="Scan Changes" Style="{StaticResource PrimaryButton}" Click="BtnScanChanges_Click"/>
+                                    <Button x:Name="BtnSaveBaseline" Content="Save New Baseline" Style="{StaticResource DarkButton}" Click="BtnSaveBaseline_Click" Margin="8,0,0,0"/>
+                                    <Button x:Name="BtnExportChangesCsv" Content="Export CSV" Style="{StaticResource DarkButton}" Click="BtnExportChangesCsv_Click" Margin="8,0,0,0"/>
+                                    <Button x:Name="BtnClearChangeHistory" Content="Clear History" Style="{StaticResource DarkButton}" Click="BtnClearChangeHistory_Click" Margin="6,0,0,0"/>
+                                    <Button x:Name="BtnClearIgnoredFolders" Content="Ignored (0)" Style="{StaticResource DarkButton}" Click="BtnClearIgnoredFolders_Click" Margin="6,0,0,0" ToolTip="Click to clear custom ignored folders"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Background="{StaticResource BgInput}" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" CornerRadius="7" Padding="10,0" Width="185" Margin="0,0,8,0">
+                                        <Grid>
+                                            <TextBlock x:Name="TxtChangeSearchPlaceholder" Text="Filter by file or path..." Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" IsHitTestVisible="False" FontSize="12.5"/>
+                                            <TextBox x:Name="TxtChangeSearch" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextPrimary}" CaretBrush="#60A5FA" VerticalContentAlignment="Center" Padding="0,6" FontSize="12.5" TextChanged="TxtChangeSearch_TextChanged"/>
+                                        </Grid>
+                                    </Border>
+
+                                    <ComboBox x:Name="CmbChangeDrive" Width="105" SelectionChanged="CmbChangeFilter_SelectionChanged" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="CmbChangeFilter" Width="130" SelectedIndex="0" SelectionChanged="CmbChangeFilter_SelectionChanged">
+                                        <ComboBoxItem Content="All Changes"/>
+                                        <ComboBoxItem Content="Added Only"/>
+                                        <ComboBoxItem Content="Deleted Only"/>
+                                        <ComboBoxItem Content="Modified Only"/>
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Baseline, History Selector & Diff Summary Strip -->
+                        <Border Grid.Row="1" Background="{StaticResource BgSurface}" CornerRadius="9" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" Padding="14,9" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="TxtBaselineInfo" Grid.Column="0" Text="No baseline saved yet. Click 'Scan Changes' to create your first snapshot across all drives." FontSize="12.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <CheckBox x:Name="ChkAutoAdvanceBaseline" Content="Auto-update baseline after scan" IsChecked="True" VerticalAlignment="Center" Margin="0,0,14,0" FontSize="12"/>
+                                        <Border Background="#064E3B" CornerRadius="5" Padding="9,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="TxtAddedSummary" Text="+0 Added (0 B)" FontSize="12" FontWeight="SemiBold" Foreground="#34D399"/>
+                                        </Border>
+                                        <Border Background="#450A0A" CornerRadius="5" Padding="9,3" Margin="0,0,6,0">
+                                            <TextBlock x:Name="TxtDeletedSummary" Text="-0 Deleted (0 B)" FontSize="12" FontWeight="SemiBold" Foreground="#F87171"/>
+                                        </Border>
+                                        <Border Background="#451A03" CornerRadius="5" Padding="9,3">
+                                            <TextBlock x:Name="TxtModifiedSummary" Text="~0 Modified" FontSize="12" FontWeight="SemiBold" Foreground="#FBBF24"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="History:" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="CmbChangeSession" Width="390" SelectionChanged="CmbChangeSession_SelectionChanged"/>
+                                    <TextBlock x:Name="TxtHistoryCountInfo" Text="" FontSize="12" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Changed Files List -->
+                        <Border Grid.Row="2" Background="{StaticResource BgSurface}" CornerRadius="9" BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1" Padding="8">
+                            <Grid>
+                                <TextBlock x:Name="TxtChangesEmptyHint"
+                                           Text="Click 'Scan Changes' to compare all drives against your previous scan."
+                                           Foreground="{StaticResource TextSecondary}"
+                                           FontSize="13.5"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"/>
+                                <ListBox x:Name="LstFileChanges"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         HorizontalContentAlignment="Stretch">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="11,8"/>
+                                            <Setter Property="Margin" Value="0,2"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="Bd" Background="{StaticResource BgCard}" BorderBrush="#262F44" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource BgCardHover}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="78"/>
+                                                    <ColumnDefinition Width="210"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="145"/>
+                                                    <ColumnDefinition Width="90"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <Border Grid.Column="0" Background="{Binding BadgeBackground}" CornerRadius="4" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding BadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding BadgeColor}"/>
+                                                </Border>
+
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0" ToolTip="{Binding FullPath}"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Directory}" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0" ToolTip="{Binding FullPath}"/>
+                                                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="6,0">
+                                                    <TextBlock Text="{Binding DetectedAtFormatted}" FontSize="11.5" Foreground="#E2E8F0"/>
+                                                    <TextBlock Text="{Binding FileModifiedFormatted, StringFormat='File: {0}'}" FontSize="10.5" Foreground="{StaticResource TextMuted}"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="4" Text="{Binding SizeFormatted}" FontWeight="Bold" FontSize="13" Foreground="#60A5FA" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
+
+                                                <StackPanel Grid.Column="5" Orientation="Horizontal">
+                                                    <Button Content="Open Folder" Style="{StaticResource DarkButton}" Padding="9,3.5" FontSize="11.5" Margin="0,0,5,0" Tag="{Binding}" Click="BtnOpenChangeFolder_Click"/>
+                                                    <Button Content="Ignore" Style="{StaticResource DarkButton}" Padding="9,3.5" FontSize="11.5" Margin="0,0,5,0" Tag="{Binding}" Click="BtnIgnoreChangeFolder_Click" ToolTip="Ignore this folder in future scans"/>
+                                                    <Button Content="Copy" Style="{StaticResource DarkButton}" Padding="9,3.5" FontSize="11.5" Tag="{Binding FullPath}" Click="BtnCopyPath_Click"/>
+                                                </StackPanel>
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>

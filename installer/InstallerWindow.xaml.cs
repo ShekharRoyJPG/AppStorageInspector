@@ -316,14 +316,15 @@ namespace AppStorageInspectorSetup
                 TxtProgressHeading.Text = "Uninstalled";
                 TxtProgressDetail.Text = "App Storage Inspector & Cleaner has been removed.";
 
-                // Schedule cleanup of running Uninstall.exe and folder after exit
+                MessageBox.Show("App Storage Inspector & Cleaner was uninstalled.", "Uninstall Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                // Schedule cleanup of running Uninstall.exe and folder after user dismisses dialog and process exits
                 var psiClean = new ProcessStartInfo("cmd.exe",
                     string.Format("/c ping 127.0.0.1 -n 3 > nul & rmdir /s /q \"{0}\"", installDir));
                 psiClean.CreateNoWindow = true;
                 psiClean.UseShellExecute = false;
                 Process.Start(psiClean);
 
-                MessageBox.Show("App Storage Inspector & Cleaner was uninstalled.", "Uninstall Complete", MessageBoxButton.OK, MessageBoxImage.Information);
                 this.Close();
             }
             catch (Exception ex)

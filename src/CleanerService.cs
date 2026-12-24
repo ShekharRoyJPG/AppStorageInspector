@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using Microsoft.VisualBasic.FileIO;
 
 namespace AppStorageInspector
 {
@@ -26,6 +25,68 @@ namespace AppStorageInspector
         private const uint SHERB_NOCONFIRMATION = 0x00000001;
         private const uint SHERB_NOPROGRESSUI = 0x00000002;
         private const uint SHERB_NOSOUND = 0x00000004;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCT
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHFileOperation(ref SHFILEOPSTRUCT FileOp);
+
+        private const uint FO_DELETE = 0x0003;
+        private const ushort FOF_SILENT = 0x0004;
+        private const ushort FOF_NOCONFIRMATION = 0x0010;
+        private const ushort FOF_ALLOWUNDO = 0x0040;
+        private const ushort FOF_NOERRORUI = 0x0400;
+
+        private static bool SendToRecycleBinSilent(string path)
+        {
+            try
+            {
+                var op = new SHFILEOPSTRUCT
+                {
+                    hwnd = IntPtr.Zero,
+                    wFunc = FO_DELETE,
+                    pFrom = path + "\0\0",
+                    pTo = null,
+                    fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT),
+                    fAnyOperationsAborted = false,
+                    hNameMappings = IntPtr.Zero,
+                    lpszProgressTitle = null
+                };
+                int hr = SHFileOperation(ref op);
+                return hr == 0 && !op.fAnyOperationsAborted && !File.Exists(path) && !Directory.Exists(path);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsFileLocked(string filePath)
+        {
+            try
+            {
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    return false;
+                }
+            }
+            catch
+            {
+                return true;
+            }
+        }
 
         private static readonly HashSet<string> ProtectedPaths = BuildProtectedPaths();
 
@@ -221,6 +282,8 @@ namespace AppStorageInspector
             if (File.Exists(norm))
             {
                 DeleteSingleFile(norm, permanent, result);
+                result.Message = string.Format("Freed {0} ({1} removed, {2} in-use/skipped)",
+                    SizeFormatter.FormatBytes(result.BytesFreed), result.FilesDeleted, result.FilesSkipped);
                 return result;
             }
 
@@ -251,6 +314,11 @@ namespace AppStorageInspector
             {
                 var fi = new FileInfo(filePath);
                 if ((fi.Attributes & FileAttributes.ReparsePoint) != 0) return;
+                if (IsFileLocked(filePath))
+                {
+                    result.FilesSkipped++;
+                    return;
+                }
                 len = fi.Length;
                 if ((fi.Attributes & FileAttributes.ReadOnly) != 0)
                 {
@@ -260,13 +328,21 @@ namespace AppStorageInspector
                 if (permanent)
                 {
                     File.Delete(filePath);
+                    result.BytesFreed += len;
+                    result.FilesDeleted++;
                 }
                 else
                 {
-                    FileSystem.DeleteFile(filePath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                    if (SendToRecycleBinSilent(filePath))
+                    {
+                        result.BytesFreed += len;
+                        result.FilesDeleted++;
+                    }
+                    else
+                    {
+                        result.FilesSkipped++;
+                    }
                 }
-                result.BytesFreed += len;
-                result.FilesDeleted++;
             }
             catch
             {
@@ -285,15 +361,14 @@ namespace AppStorageInspector
                 {
                     var di = new DirectoryInfo(dirPath);
                     if ((di.Attributes & FileAttributes.ReparsePoint) != 0) return;
-                    FileSystem.DeleteDirectory(dirPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-                    result.BytesFreed += sizeEstimate;
-                    result.FilesDeleted += countEstimate;
-                    return;
+                    if (SendToRecycleBinSilent(dirPath))
+                    {
+                        result.BytesFreed += sizeEstimate;
+                        result.FilesDeleted += countEstimate;
+                        return;
+                    }
                 }
-                catch
-                {
-                    // Fall back to item-by-item cleanup if any file inside is locked
-                }
+                catch { }
             }
 
             DeleteDirectoryContents(dirPath, permanent, result);

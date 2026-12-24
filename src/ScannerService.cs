@@ -635,14 +635,24 @@ namespace AppStorageInspector
             foreach (RegAppInfo r in regApps)
             {
                 string normReg = NormalizeKey(r.DisplayName);
-                if (normReg.Length >= 4 && normFolder.Length >= 4 &&
-                    (normReg.Contains(normFolder) || normFolder.Contains(normReg)))
+                if (normReg.Length >= 5 && normFolder.Length >= 5 &&
+                    IsWordBoundaryMatch(normReg, normFolder))
                 {
                     return r;
                 }
             }
 
             return null;
+        }
+
+        private static bool IsWordBoundaryMatch(string a, string b)
+        {
+            string longer = a.Length >= b.Length ? a : b;
+            string shorter = a.Length >= b.Length ? b : a;
+            if (longer == shorter) return true;
+            return longer.StartsWith(shorter + " ", StringComparison.Ordinal) ||
+                   longer.EndsWith(" " + shorter, StringComparison.Ordinal) ||
+                   longer.Contains(" " + shorter + " ");
         }
 
         public static List<JunkItem> ScanJunkItems(IProgress<string> progress, CancellationToken ct)

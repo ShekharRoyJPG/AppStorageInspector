@@ -51,6 +51,7 @@
     <Compile Include="src\CleanerService.cs" />
     <Compile Include="src\ScannerService.cs" />
     <Compile Include="src\RegistryService.cs" />
+    <Compile Include="src\StorageSnapshotService.cs" />
     <Compile Include="src\MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Compile>
